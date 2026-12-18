@@ -79,12 +79,12 @@ async function resolveFsl(mirrorPromise) {
 async function resolvePixeldrain(filesdlHtml, mirrorPromise) {
   const pdPat = /https?:\/\/[^"'\s<>]*(?:pixeldrain\.[a-z]+|iwebp\.store)\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/gi;
   for (const m of filesdlHtml.matchAll(pdPat)) {
-    const apiUrl = `https://pixeldrain.dev/api/file/${m[1]}?download`;
+    const apiUrl = `https://pixeldrain.dev/api/file/${m[1]}`;
     if (await isReachable(apiUrl)) return apiUrl;
   }
   const gHtml = await mirrorPromise;
   for (const m of gHtml.matchAll(pdPat)) {
-    const apiUrl = `https://pixeldrain.dev/api/file/${m[1]}?download`;
+    const apiUrl = `https://pixeldrain.dev/api/file/${m[1]}`;
     if (await isReachable(apiUrl)) return apiUrl;
   }
   throw new Error("Pixeldrain unavailable");
@@ -130,25 +130,25 @@ module.exports = async (req, res) => {
     const available = {};
 
     const r2Match = htmlStr.match(/<a[^>]+href=["'](https?:\/\/[^"']*\.r2\.dev\/[^"']*)["']/i);
-    if (r2Match) {
-      available.CLOUD = r2Match[1].replace(/&amp;/g, "&");
-    }
+    const r2Candidate = r2Match ? r2Match[1].replace(/&amp;/g, "&") : null;
 
     if (preferred === "CLOUD") {
-      if (!available.CLOUD) {
+      if (!r2Candidate) {
         return res.status(404).json({ error: "Cloud Direct (r2.dev) not available" });
       }
-      return res.status(200).json({ url: available.CLOUD, source: "CLOUD", available });
+      return res.status(200).json({ url: r2Candidate, source: "CLOUD", available: { CLOUD: r2Candidate } });
     }
 
     const mirrorPromise = fetchHubCloudMirrorHtml(htmlStr).catch(() => "");
 
-    const [fslRes, pdRes, zRes] = await Promise.allSettled([
+    const [cloudRes, fslRes, pdRes, zRes] = await Promise.allSettled([
+      r2Candidate ? isReachable(r2Candidate).then((ok) => { if (!ok) throw new Error("r2.dev unreachable"); return r2Candidate; }) : Promise.reject(new Error("no r2")),
       resolveFsl(mirrorPromise),
       resolvePixeldrain(htmlStr, mirrorPromise),
       resolve10Gbps(htmlStr, curUrl, mirrorPromise),
     ]);
 
+    if (cloudRes.status === "fulfilled") available.CLOUD = cloudRes.value;
     if (fslRes.status === "fulfilled") available.FSL = fslRes.value;
     if (pdRes.status === "fulfilled") available.PIXELDRAIN = pdRes.value;
     if (zRes.status === "fulfilled") available.ZDOWNLOAD = zRes.value;
@@ -157,7 +157,7 @@ module.exports = async (req, res) => {
     if (preferred !== "AUTO" && available[preferred]) {
       chosenSource = preferred;
     } else if (preferred === "AUTO") {
-      for (const s of ["CLOUD", "FSL", "PIXELDRAIN", "ZDOWNLOAD"]) {
+      for (const s of ["FSL", "CLOUD", "PIXELDRAIN", "ZDOWNLOAD"]) {
         if (available[s]) {
           chosenSource = s;
           break;
